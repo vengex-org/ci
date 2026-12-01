@@ -47,6 +47,7 @@ jobs:
       # Only runs on master (push or dispatch) deploy; pull requests and other refs get no deploy token.
       COOLIFY_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.COOLIFY_TOKEN || '' }}
       SENTRY_AUTH_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.SENTRY_AUTH_TOKEN || '' }}
+      RUNNER_PICKER_TOKEN: ${{ secrets.RUNNER_PICKER_TOKEN }}
 ```
 
 The deploy tokens have to be repository secrets. A job of a workflow called from another repository
@@ -142,27 +143,49 @@ this block, with no workflow change:
 
 ## Runners
 
-`prepare` and `pipeline-checks` (and both jobs of the image cleanup) run on `ubuntu-latest` unless
-the caller's repository sets the Actions variable `RUNNER` to a runner label, e.g. `gaming-pc`. It has
-to be a repository variable: an organization variable does not reach these workflows when another
-repository calls them. While the variable is set and no such runner is online, these jobs wait in the queue
-(GitHub cancels them after 24 hours) and nothing after them runs, so unset the variable before the
-machine goes offline; the next run then uses GitHub-hosted runners.
+The first job, `pick-runner`, runs on `ubuntu-latest` and chooses where every other job of the run
+(and both jobs of the image cleanup) runs. The self-hosted runner is `self-hosted-runner` (input,
+default `gaming-pc`; it has to be a runner of the organization that also carries a label of that name). The
+order:
 
-`build` and `release` run on the native runner of the app's platform (`ubuntu-24.04-arm` for
-`linux/arm64`, `ubuntu-latest` for `linux/amd64`) unless the caller's repository sets the Actions
-variable `BUILD_RUNNER`, again a repository variable. When it is set, both jobs run on that label and
-set up QEMU first, so an x64 machine can build `linux/arm64` images. An emulated build is several
-times slower than a native one, so raise `build-timeout` and `release-timeout` to match. With
-`BUILD_RUNNER` set, the release runs as the job `release-after-checks`, which starts only after
-`pipeline-checks` passed instead of building while the checks run. Release jobs that waited on the
-runners would otherwise keep the checks queued when both variables name the same machine.
+1. The runner is online and runs no job: the self-hosted runner.
+2. Otherwise, the hosted minutes the organization used this month are below `ACTIONS_FREE_MINUTES`
+   minus `ACTIONS_RESERVE_MINUTES`: GitHub-hosted runners.
+3. Otherwise: the self-hosted runner, even when it is offline or busy. The jobs queue until it is free
+   (GitHub cancels a job that waited 24 hours).
+
+GitHub-hosted means `ubuntu-latest` for `prepare` and `pipeline-checks`, and the native runner of the
+app's platform for `build` and `release` (`ubuntu-24.04-arm` for `linux/arm64`, `ubuntu-latest` for
+`linux/amd64`).
+
+- `RUNNER_PICKER_TOKEN` is a secret the caller passes. Use a fine-grained personal access token of
+  the organization with the organization permissions Self-hosted runners: read and Administration:
+  read. The built-in `GITHUB_TOKEN` cannot read either.
+- `ACTIONS_FREE_MINUTES` (default 2000) and `ACTIONS_RESERVE_MINUTES` (default 60) are repository
+  variables of the caller. GitHub's API reports the minutes used, not the included quota, so the
+  quota is configured here. The sum covers all minute items of the month in the organization's usage
+  report (`grossQuantity`, before discounts), not only this repository.
+- `pick-runner` never fails the run, since a failed first job would skip every other job. When the
+  token is missing, an API call fails, or a variable is not a non-negative integer (or the reserve
+  is not below the free minutes), it uses GitHub-hosted runners and prints a warning naming the cause.
+- A runner of that name that lacks a label of the same name cannot receive jobs: it counts as not
+  available, with a warning.
+
+On the self-hosted runner `build` and `release` set up QEMU first, so an x64 machine can build
+`linux/arm64` images. An emulated build is several times slower than a native one, so raise
+`build-timeout` and `release-timeout` to match. There the release runs as the job
+`release-after-checks`, which starts only after `pipeline-checks` passed instead of building while
+the checks run. Release jobs that waited on the runner would otherwise keep the checks queued. On
+hosted runners the job is `release`.
+
+The bun install cache key includes the runner kind, so a hosted runner never restores the paths of a
+self-hosted one.
 
 A self-hosted runner needs Docker for the Postgres the checks start, published on its `localhost`.
 When it mounts `/nx`, `actions/setup` keeps the Nx cache and workspace data in
 `/nx/<owner>/<repo>/`, so later runs read unchanged targets from the cache. Every job that runs there,
 pull requests included, writes to that cache, so give such a runner only to repositories whose
-pull requests come from people with write access. With `BUILD_RUNNER`, `build` also runs a pull
+pull requests come from people with write access. On the self-hosted runner, `build` also runs a pull
 request's own Dockerfile on that machine, which has QEMU registered in its kernel. `release`
 builds its `prebuild` without the Nx cache, so nothing a pull request wrote reaches a pushed image.
 
@@ -188,6 +211,7 @@ jobs:
       packages: write
     secrets:
       PACKAGES_TOKEN: ${{ secrets.VENGEX_PACKAGES_TOKEN }}
+      RUNNER_PICKER_TOKEN: ${{ secrets.RUNNER_PICKER_TOKEN }}
 ```
 
 - Untagged images are deleted after 1 day.

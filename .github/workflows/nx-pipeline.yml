@@ -48,6 +48,10 @@ on:
       release-timeout:
         type: number
         default: 70
+      self-hosted-runner:
+        description: Label of the self-hosted runner the pick-runner job prefers
+        type: string
+        default: gaming-pc
     secrets:
       PACKAGES_TOKEN:
         description: Read token for the @vengex-org registry; defaults to this run's GITHUB_TOKEN
@@ -63,6 +67,9 @@ on:
       SENTRY_AUTH_TOKEN:
         description: Source map upload in release builds
         required: false
+      RUNNER_PICKER_TOKEN:
+        description: Fine-grained PAT with the org permissions Self-hosted runners read and Administration read; without it GitHub-hosted runners are used
+        required: false
 
 permissions: {}
 
@@ -70,8 +77,41 @@ env:
   DOCKER_BUILD_RECORD_UPLOAD: false
 
 jobs:
+  # Chooses where the other jobs run; see README "Runners". Always on a hosted runner, so it never
+  # waits for the self-hosted one.
+  pick-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: $/actions/setup
+        with:
+          install-repo: "false"
+      - id: pick
+        env:
+          RUNNER_PICKER_TOKEN: ${{ secrets.RUNNER_PICKER_TOKEN }}
+          SELF_HOSTED_RUNNER: ${{ inputs.self-hosted-runner }}
+          ACTIONS_FREE_MINUTES: ${{ vars.ACTIONS_FREE_MINUTES }}
+          ACTIONS_RESERVE_MINUTES: ${{ vars.ACTIONS_RESERVE_MINUTES }}
+        run: bun --config=.ci/bunfig.toml .ci/src/pick-runner/main.ts
+
   prepare:
-    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    needs: pick-runner
+    runs-on: ${{ needs.pick-runner.outputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -139,8 +179,8 @@ jobs:
   # src/image/wait-for-checks.ts finds this job by its name.
   checks:
     name: pipeline-checks
-    needs: prepare
-    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    needs: [pick-runner, prepare]
+    runs-on: ${{ needs.pick-runner.outputs.runner || 'ubuntu-latest' }}
     timeout-minutes: ${{ inputs.checks-timeout }}
     permissions:
       contents: read
@@ -200,9 +240,9 @@ jobs:
   # Pull requests from this repo: build each affected image without pushing, and read the Coolify
   # resources it would deploy to. Read permissions and read tokens only.
   build:
-    needs: prepare
+    needs: [pick-runner, prepare]
     if: needs.prepare.outputs.has-build == 'true'
-    runs-on: ${{ vars.BUILD_RUNNER || matrix.leg.runner }}
+    runs-on: ${{ needs.pick-runner.outputs.runner || matrix.leg.runner }}
     timeout-minutes: ${{ inputs.build-timeout }}
     permissions:
       contents: read
@@ -249,9 +289,9 @@ jobs:
             ln -s "$HOME/.docker/cli-plugins" "$RUNNER_TEMP/docker/cli-plugins"
           fi
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
-      # BUILD_RUNNER may not match the platform's architecture (an x64 machine building linux/arm64).
+      # The picked runner may not match the platform's architecture (an x64 machine building linux/arm64).
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        if: vars.BUILD_RUNNER != ''
+        if: needs.pick-runner.outputs.runner != ''
         with:
           image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           platforms: arm64,amd64
@@ -290,9 +330,9 @@ jobs:
 
   # Push to master or a dispatch on master: build, wait for this run's checks, push, deploy, move the tag.
   release:
-    needs: prepare
+    needs: [pick-runner, prepare]
     if: >-
-      vars.BUILD_RUNNER == ''
+      needs.pick-runner.outputs.runner == ''
       && needs.prepare.outputs.has-release == 'true'
       && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
       && github.ref == 'refs/heads/master'
@@ -352,9 +392,9 @@ jobs:
             ln -s "$HOME/.docker/cli-plugins" "$RUNNER_TEMP/docker/cli-plugins"
           fi
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
-      # BUILD_RUNNER may not match the platform's architecture (an x64 machine building linux/arm64).
+      # The picked runner may not match the platform's architecture (an x64 machine building linux/arm64).
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        if: vars.BUILD_RUNNER != ''
+        if: needs.pick-runner.outputs.runner != ''
         with:
           image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           platforms: arm64,amd64
@@ -411,16 +451,16 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: bun --config=.ci/bunfig.toml .ci/src/deploy/release-main.ts
 
-  # The release on BUILD_RUNNER starts after the checks: release jobs waiting for checks that queue
-  # for the same runners would hold every runner until the wait times out.
+  # The release on the self-hosted runner starts after the checks: release jobs waiting for checks that
+  # queue for the same runner would hold it until the wait times out.
   release-after-checks:
-    needs: [prepare, checks]
+    needs: [pick-runner, prepare, checks]
     if: >-
-      vars.BUILD_RUNNER != ''
+      needs.pick-runner.outputs.runner != ''
       && needs.prepare.outputs.has-release == 'true'
       && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
       && github.ref == 'refs/heads/master'
-    runs-on: ${{ vars.BUILD_RUNNER }}
+    runs-on: ${{ needs.pick-runner.outputs.runner }}
     timeout-minutes: ${{ inputs.release-timeout }}
     environment: ${{ matrix.leg.environment }}
     concurrency: *release-concurrency

@@ -21,16 +21,55 @@ on:
         description: Log what would be deleted without deleting it
         type: boolean
         default: false
+      self-hosted-runner:
+        description: Label of the self-hosted runner the pick-runner job prefers
+        type: string
+        default: gaming-pc
     secrets:
       PACKAGES_TOKEN:
         description: Read token for the @vengex-org registry; defaults to this run's GITHUB_TOKEN
+        required: false
+      RUNNER_PICKER_TOKEN:
+        description: Fine-grained PAT with the org permissions Self-hosted runners read and Administration read; without it GitHub-hosted runners are used
         required: false
 
 permissions: {}
 
 jobs:
+  # Chooses where the other jobs run; see README "Runners".
+  pick-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: $/actions/setup
+        with:
+          install-repo: "false"
+      - id: pick
+        env:
+          RUNNER_PICKER_TOKEN: ${{ secrets.RUNNER_PICKER_TOKEN }}
+          SELF_HOSTED_RUNNER: ${{ inputs.self-hosted-runner }}
+          ACTIONS_FREE_MINUTES: ${{ vars.ACTIONS_FREE_MINUTES }}
+          ACTIONS_RESERVE_MINUTES: ${{ vars.ACTIONS_RESERVE_MINUTES }}
+        run: bun --config=.ci/bunfig.toml .ci/src/pick-runner/main.ts
+
   plan:
-    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    needs: pick-runner
+    runs-on: ${{ needs.pick-runner.outputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -57,8 +96,8 @@ jobs:
         run: bun --config=.ci/bunfig.toml .ci/src/cleanup/main.ts
 
   cleanup:
-    needs: plan
-    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    needs: [pick-runner, plan]
+    runs-on: ${{ needs.pick-runner.outputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       packages: write
