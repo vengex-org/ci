@@ -26,6 +26,10 @@ const legFields = z
     prebuild: z.string().min(1).optional(),
     secrets: z.array(z.enum(BUILD_SECRETS)),
     buildArgs: strictRecord(buildArgName, z.string()),
+    /** The `cache-from` value of the image build; empty when the build reads no cache. */
+    cacheFrom: z.string(),
+    /** The `cache-to` value of the image push; empty when the push writes no cache. */
+    cacheTo: z.string(),
     coolify: coolifyId,
     health: healthCheck.optional(),
     reason: z.string(),

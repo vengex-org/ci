@@ -274,7 +274,7 @@ jobs:
           build-args: ${{ steps.args.outputs.build-args }}
           secrets: |
             ${{ contains(matrix.leg.secrets, 'packages') && format('vengex_packages_token={0}', secrets.PACKAGES_TOKEN || github.token) || '' }}
-          cache-from: type=registry,ref=${{ matrix.leg.image }}:buildcache-${{ matrix.leg.environment }}
+          cache-from: ${{ matrix.leg.cacheFrom }}
           push: false
       - name: check the coolify resources (read only)
         env:
@@ -378,7 +378,7 @@ jobs:
           secrets: |
             ${{ contains(matrix.leg.secrets, 'packages') && format('vengex_packages_token={0}', secrets.PACKAGES_TOKEN || github.token) || '' }}
             ${{ contains(matrix.leg.secrets, 'sentry') && format('sentry_auth_token={0}', secrets.SENTRY_AUTH_TOKEN) || '' }}
-          cache-from: type=registry,ref=${{ matrix.leg.image }}:buildcache-${{ matrix.leg.environment }}
+          cache-from: ${{ matrix.leg.cacheFrom }}
           push: false
       - name: wait for this run's checks
         env:
@@ -397,8 +397,8 @@ jobs:
           secrets: |
             ${{ contains(matrix.leg.secrets, 'packages') && format('vengex_packages_token={0}', secrets.PACKAGES_TOKEN || github.token) || '' }}
             ${{ contains(matrix.leg.secrets, 'sentry') && format('sentry_auth_token={0}', secrets.SENTRY_AUTH_TOKEN) || '' }}
-          cache-from: type=registry,ref=${{ matrix.leg.image }}:buildcache-${{ matrix.leg.environment }}
-          cache-to: type=registry,ref=${{ matrix.leg.image }}:buildcache-${{ matrix.leg.environment }},mode=max,image-manifest=true
+          cache-from: ${{ matrix.leg.cacheFrom }}
+          cache-to: ${{ matrix.leg.cacheTo }}
           provenance: false
           tags: ${{ matrix.leg.image }}:${{ matrix.leg.tag }}
           push: true

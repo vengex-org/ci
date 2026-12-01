@@ -19,6 +19,8 @@ const LEG: BuildLeg = {
   prebuild: undefined,
   secrets: [],
   buildArgs: {},
+  cacheFrom: "",
+  cacheTo: "",
   coolify: "good",
   health: undefined,
   reason: "changed",

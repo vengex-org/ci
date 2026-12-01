@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test"
-import type { Deployable, Platform } from "../inputs/deploy-metadata"
+import type { CacheMode, Deployable, Platform } from "../inputs/deploy-metadata"
 import { MASTER_REF, type Plan, type PlanDeps, type PlanInput, type Trigger, planRun } from "./plan"
 
 const SHA = "1111111111111111111111111111111111111111"
+const CACHE_REF = "type=registry,ref=ghcr.io/org/api:buildcache-staging"
 const DEPLOYED = "abcdef1234567890abcdef1234567890abcdef12"
 
 /** `coolify` maps each declared environment to its Coolify resource uuid. */
@@ -21,6 +22,7 @@ function deployable(
       platform,
       prebuild: "bun run codegen",
       secrets: ["packages"],
+      cache: "max",
       environments: Object.fromEntries(
         Object.entries(coolify).map(([environment, uuid]) => [
           environment,
@@ -360,6 +362,8 @@ describe("leg fields", () => {
         prebuild: "bun run codegen",
         secrets: ["packages"],
         buildArgs: { API_URL: "staging" },
+        cacheFrom: CACHE_REF,
+        cacheTo: `${CACHE_REF},mode=max,image-manifest=true`,
         coolify: "stg1",
         health: { url: "https://staging.example.com/health", commit: true },
         reason: "manual dispatch",
@@ -378,4 +382,31 @@ describe("leg fields", () => {
 
     expect(plan.release.map((leg) => leg.runner)).toEqual(["ubuntu-24.04-arm"])
   })
+})
+
+describe("registry cache of an image build", () => {
+  const modes: [CacheMode, { cacheFrom: string; cacheTo: string }][] = [
+    ["max", { cacheFrom: CACHE_REF, cacheTo: `${CACHE_REF},mode=max,image-manifest=true` }],
+    ["min", { cacheFrom: CACHE_REF, cacheTo: `${CACHE_REF},mode=min,image-manifest=true` }],
+    ["read", { cacheFrom: CACHE_REF, cacheTo: "" }],
+    ["off", { cacheFrom: "", cacheTo: "" }],
+  ]
+
+  test.each(modes)(
+    "resolves cache %s into the leg's cache-from and cache-to",
+    async (cache, expected) => {
+      const api = deployable("api", { staging: "stg1" })
+      const plan = await planRun(
+        input({
+          trigger: { event: "workflow_dispatch", ref: MASTER_REF, environment: "staging" },
+          deployables: [{ ...api, deploy: { ...api.deploy, cache } }],
+        }),
+        deps(),
+      )
+
+      expect(plan.release.map(({ cacheFrom, cacheTo }) => ({ cacheFrom, cacheTo }))).toEqual([
+        expected,
+      ])
+    },
+  )
 })

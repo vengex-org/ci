@@ -121,6 +121,10 @@ this block, with no workflow change:
   - `packages` is mounted as `vengex_packages_token`.
   - `sentry` is mounted as `sentry_auth_token`. Pull request builds do not mount it, so the
     Dockerfile must treat it as optional and skip the upload without it.
+- `cache` (optional, default `max`) sets how the image build uses the BuildKit registry cache
+  `<image>:buildcache-<env>`: `max` and `min` read it and write it back (`mode=max` or `mode=min`),
+  `read` only reads it, `off` neither reads nor writes it. Pull request builds never write it. Use
+  `read` or `off` when exporting or importing the cache costs more than rebuilding the layers.
 - Every build gets the build args `BUN_VERSION` (from `packageManager`), `ENVIRONMENT` and
   `GIT_COMMIT`. `${vars.NAME}` reads a repository variable. Never put a secret there: build
   args end up in the image and the logs.
@@ -166,7 +170,7 @@ On a self-hosted runner `build` and `release` set `DOCKER_CONFIG` to the job's t
 jobs running side by side on one machine keep their buildx builder and ghcr login apart. Docker's
 CLI plugins must then be installed system wide or in `~/.docker/cli-plugins`, which the job links
 in. Each job removes its builder at the end; layers come from the registry build cache on the next
-run. QEMU stays registered on the machine.
+run, unless the app sets `cache` to `off`. QEMU stays registered on the machine.
 
 ## Image cleanup
 
