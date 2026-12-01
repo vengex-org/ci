@@ -3,12 +3,22 @@ import type { HttpFetch } from "../deploy/http-fetch"
 
 const RUNNERS_PER_PAGE = 100
 
+// A starting guess: 1000 runners is far above an org with one machine.
+const MAX_RUNNER_PAGES = 10
+
 // A starting guess: one small GET; the job's own timeout bounds the rest.
 const REQUEST_TIMEOUT_MS = 15_000
 
 const runnersSchema = z.object({
   total_count: z.number(),
-  runners: z.array(z.object({ name: z.string(), status: z.string(), busy: z.boolean() })),
+  runners: z.array(
+    z.object({
+      name: z.string(),
+      status: z.string(),
+      busy: z.boolean(),
+      labels: z.array(z.object({ name: z.string() })),
+    }),
+  ),
 })
 
 const usageSchema = z.object({
@@ -16,26 +26,37 @@ const usageSchema = z.object({
 })
 
 /** The token is sent as `Bearer <token>`; it never reaches a log or an error. */
-export type GitHubApi = { fetch: HttpFetch; token: string }
+export type GitHubApi = { fetch: HttpFetch; token: string; warn: (message: string) => void }
 
+/**
+ * `runs-on` matches the runner by label, so a runner of that name without the label cannot take the
+ * jobs and counts as not available.
+ */
 export async function isRunnerIdle(
   org: string,
   runnerName: string,
   api: GitHubApi,
 ): Promise<boolean> {
-  const { total_count, runners } = runnersSchema.parse(
-    await getJson(`/orgs/${org}/actions/runners?per_page=${RUNNERS_PER_PAGE}`, api),
-  )
-  if (total_count > runners.length) {
-    throw new Error(
-      `the org has ${total_count} runners, only the first ${RUNNERS_PER_PAGE} were read`,
+  for (let page = 1; page <= MAX_RUNNER_PAGES; page++) {
+    const { total_count, runners } = runnersSchema.parse(
+      await getJson(`/orgs/${org}/actions/runners?per_page=${RUNNERS_PER_PAGE}&page=${page}`, api),
     )
+    const runner = runners.find((candidate) => candidate.name === runnerName)
+    if (runner !== undefined) {
+      if (!runner.labels.some((label) => label.name === runnerName)) {
+        api.warn(`runner ${runnerName} has no label ${runnerName}, so jobs cannot be sent to it`)
+        return false
+      }
+      return runner.status === "online" && !runner.busy
+    }
+    if (page * RUNNERS_PER_PAGE >= total_count) return false
   }
-  const runner = runners.find((candidate) => candidate.name === runnerName)
-  return runner !== undefined && runner.status === "online" && !runner.busy
+  throw new Error(
+    `runner ${runnerName} not found in the first ${MAX_RUNNER_PAGES} pages of runners`,
+  )
 }
 
-/** `month` is 1-12. Storage and other non-minute items are left out of the sum. */
+/** `month` is 1-12. Storage and other non-minute items are left out of the sum; the summary endpoint writes the unit in lower case. */
 export async function actionsMinutesUsed(
   org: string,
   period: { year: number; month: number },
@@ -48,7 +69,7 @@ export async function actionsMinutesUsed(
     ),
   )
   return usageItems
-    .filter((item) => item.unitType === "minutes")
+    .filter((item) => item.unitType.toLowerCase() === "minutes")
     .reduce((sum, item) => sum + item.grossQuantity, 0)
 }
 

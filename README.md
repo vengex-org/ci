@@ -145,7 +145,7 @@ this block, with no workflow change:
 
 The first job, `pick-runner`, runs on `ubuntu-latest` and chooses where every other job of the run
 (and both jobs of the image cleanup) runs. The self-hosted runner is `self-hosted-runner` (input,
-default `gaming-pc`; it has to be a runner of the organization with a label of the same name). The
+default `gaming-pc`; it has to be a runner of the organization that also carries a label of that name). The
 order:
 
 1. The runner is online and runs no job: the self-hosted runner.
@@ -165,8 +165,11 @@ app's platform for `build` and `release` (`ubuntu-24.04-arm` for `linux/arm64`, 
   variables of the caller. GitHub's API reports the minutes used, not the included quota, so the
   quota is configured here. The sum covers all minute items of the month in the organization's usage
   report (`grossQuantity`, before discounts), not only this repository.
-- When the token is missing or either API call fails, `pick-runner` uses GitHub-hosted runners and
-  prints a warning naming the failure. A wrong configuration value fails the job.
+- `pick-runner` never fails the run, since a failed first job would skip every other job. When the
+  token is missing, an API call fails, or a variable is not a non-negative integer (or the reserve
+  is not below the free minutes), it uses GitHub-hosted runners and prints a warning naming the cause.
+- A runner of that name that lacks a label of the same name cannot receive jobs: it counts as not
+  available, with a warning.
 
 On the self-hosted runner `build` and `release` set up QEMU first, so an x64 machine can build
 `linux/arm64` images. An emulated build is several times slower than a native one, so raise
