@@ -21,6 +21,8 @@ const LEG: Leg = {
   prebuild: undefined,
   secrets: [],
   buildArgs: {},
+  cacheFrom: "",
+  cacheTo: "",
   coolify: "uuid1",
   health: { url: HEALTH_URL, commit: true },
   reason: "changed",

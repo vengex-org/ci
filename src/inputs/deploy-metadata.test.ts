@@ -8,6 +8,7 @@ const validDeploy = {
   context: ".",
   platform: "linux/amd64",
   secrets: ["packages", "sentry"],
+  cache: "min",
   environments: {
     staging: {
       coolify: "abc123coolifyapp456",
@@ -64,6 +65,16 @@ describe("readDeployables", () => {
     })
 
     expect(() => readDeployables(graph)).toThrow(/environments/)
+  })
+
+  test("defaults the cache mode to max and rejects an unknown mode", () => {
+    const defaulted = readDeployables(
+      graphWith({ "@axman/lounge-web": { deploy: { ...validDeploy, cache: undefined } } }),
+    )
+    const unknown = graphWith({ "@axman/lounge-web": { deploy: { ...validDeploy, cache: "all" } } })
+
+    expect(defaulted.map(({ deploy }) => deploy.cache)).toEqual(["max"])
+    expect(() => readDeployables(unknown)).toThrow(/cache/)
   })
 
   test("rejects a platform without a native runner", () => {

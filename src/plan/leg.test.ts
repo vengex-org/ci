@@ -18,6 +18,8 @@ const LEG: Leg = {
   prebuild: undefined,
   secrets: ["packages"],
   buildArgs: { VITE_URL: "https://x.example.com" },
+  cacheFrom: "type=registry,ref=ghcr.io/vengex-org/platform-api:buildcache-staging",
+  cacheTo: "",
   coolify: "uuid1",
   health: { url: "https://api.example.com/health", commit: true },
   reason: "changed",
@@ -33,6 +35,7 @@ const DEPLOYABLE: Deployable = {
     platform: "linux/amd64",
     prebuild: undefined,
     secrets: [],
+    cache: "max",
     environments: {
       staging: { coolify: "uuid1", buildArgs: {}, health: undefined },
       production: {

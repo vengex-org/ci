@@ -1,4 +1,5 @@
 import {
+  type CacheMode,
   type Deployable,
   type EnvironmentDeploy,
   RUNNER_BY_PLATFORM,
@@ -202,8 +203,20 @@ function leg({ deployable, environment, entry }: Declaration, sha: string, reaso
     prebuild: deploy.prebuild,
     secrets: deploy.secrets,
     buildArgs: entry.buildArgs,
+    ...cacheOf(`${deploy.image}:buildcache-${environment}`, deploy.cache),
     coolify: entry.coolify,
     health: entry.health,
     reason,
   }
+}
+
+function cacheOf(ref: string, mode: CacheMode): Pick<Leg, "cacheFrom" | "cacheTo"> {
+  const from = `type=registry,ref=${ref}`
+  const to: Record<CacheMode, string> = {
+    max: `${from},mode=max,image-manifest=true`,
+    min: `${from},mode=min,image-manifest=true`,
+    read: "",
+    off: "",
+  }
+  return { cacheFrom: mode === "off" ? "" : from, cacheTo: to[mode] }
 }
