@@ -154,6 +154,11 @@ order:
 3. Otherwise: the self-hosted runner, even when it is offline or busy. The jobs queue until it is free
    (GitHub cancels a job that waited 24 hours).
 
+With `self-hosted-only: true` (input of `nx-pipeline`, default `false`) nothing is chosen: every job,
+`pick-runner` included, runs on the self-hosted runner, and the run waits while it is offline. Use it
+when GitHub assigns no hosted runners. A caller that passes
+`self-hosted-only: ${{ vars.SELF_HOSTED_ONLY == 'true' }}` can switch it with a repository variable.
+
 GitHub-hosted means `ubuntu-latest` for `prepare` and `pipeline-checks`, and the native runner of the
 app's platform for `build` and `release` (`ubuntu-24.04-arm` for `linux/arm64`, `ubuntu-latest` for
 `linux/amd64`).

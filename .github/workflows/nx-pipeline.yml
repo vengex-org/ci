@@ -52,6 +52,10 @@ on:
         description: Label of the self-hosted runner the pick-runner job prefers
         type: string
         default: gaming-pc
+      self-hosted-only:
+        description: Run every job, pick-runner included, on the self-hosted runner without asking the GitHub API
+        type: boolean
+        default: false
     secrets:
       PACKAGES_TOKEN:
         description: Read token for the @vengex-org registry; defaults to this run's GITHUB_TOKEN
@@ -77,31 +81,36 @@ env:
   DOCKER_BUILD_RECORD_UPLOAD: false
 
 jobs:
-  # Chooses where the other jobs run; see README "Runners". Always on a hosted runner, so it never
-  # waits for the self-hosted one.
+  # Chooses where the other jobs run; see README "Runners". On a hosted runner, so it never waits
+  # for the self-hosted one, unless `self-hosted-only` is set: then no step runs, because this job itself
+  # would make the runner look busy.
   pick-runner:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.self-hosted-only && inputs.self-hosted-runner || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ inputs.self-hosted-only && inputs.self-hosted-runner || steps.pick.outputs.runner }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: ${{ !inputs.self-hosted-only }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: package.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: ${{ !inputs.self-hosted-only }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: $/actions/setup
+      - if: ${{ !inputs.self-hosted-only }}
+        uses: $/actions/setup
         with:
           install-repo: "false"
       - id: pick
+        if: ${{ !inputs.self-hosted-only }}
         env:
           RUNNER_PICKER_TOKEN: ${{ secrets.RUNNER_PICKER_TOKEN }}
           SELF_HOSTED_RUNNER: ${{ inputs.self-hosted-runner }}
