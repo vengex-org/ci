@@ -158,6 +158,8 @@ With `self-hosted-only: true` (input of `nx-pipeline`, default `false`) nothing 
 `pick-runner` included, runs on the self-hosted runner, and the run waits while it is offline. Use it
 when GitHub assigns no hosted runners. A caller that passes
 `self-hosted-only: ${{ vars.SELF_HOSTED_ONLY == 'true' }}` can switch it with a repository variable.
+Fork pull requests then run on that machine too, so never set it in a public repository. An empty
+`self-hosted-runner` turns the switch off.
 
 GitHub-hosted means `ubuntu-latest` for `prepare` and `pipeline-checks`, and the native runner of the
 app's platform for `build` and `release` (`ubuntu-24.04-arm` for `linux/arm64`, `ubuntu-latest` for
